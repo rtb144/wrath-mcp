@@ -53,6 +53,7 @@ namespace WrathBench
     {
         uint32 timeMs{0};
         float zspeed{0}, sinAngle{0}, cosAngle{1}, xyspeed{0};
+        bool landing{false};    // carry timeMs without the FALLING block
     };
 
     // A body in the air on a ballistic arc, as a client's physics fly it

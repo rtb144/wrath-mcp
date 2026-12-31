@@ -528,6 +528,8 @@ export interface TradeState {
   readonly traderGuid: GuidKey | undefined;
   readonly mine: TradeSide | undefined;
   readonly theirs: TradeSide | undefined;
+  /** The version of their offer as last received: send it with `CMSG_ACCEPT_TRADE`. */
+  readonly acceptSeq: number;
   readonly seq: number;
   readonly ts: number;
 }

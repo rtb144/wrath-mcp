@@ -879,6 +879,10 @@ export const KNOWN_ERROR_CODES = [
   "payload_too_large",
   // a lock the client honours (interact, cast_spell)
   "locked",
+  // an object the core refuses to be used directly (interact)
+  "use_refused",
+  // a resurrect accept inside the corpse reclaim delay (raw)
+  "reclaim_delay",
 ] as const;
 
 export type KnownErrorCode = (typeof KNOWN_ERROR_CODES)[number];
@@ -1051,6 +1055,8 @@ const ERROR_CODE_HINTS: Record<string, string> = {
   // interact, castSpell and lootCorpse say what the lock takes in their own
   // hint (`lockedHint`); this is the bare code's reading anywhere else.
   locked: "that object is locked and a client would not open it this way: it takes its key or lockpicking, or opens to something in the world; nothing was sent",
+  use_refused: "the server would ignore a direct use of that object (in use, not usable by you, or not used by clicking); nothing was sent",
+  reclaim_delay: "the corpse reclaim delay is still running, so accepting now would drop the offer; nothing was sent, retry once it has passed",
 };
 
 export class WrathRequestError extends Error {
@@ -5466,11 +5472,14 @@ export interface AcceptResurrectionOptions {
  * first); `no_offer` means nothing was sent because no offer is pending;
  * `unconfirmed` means the accept went out and no resurrect was seen — the
  * server ignores an accept silently (alive, or the offer was replaced).
+ * `reclaim_delay` means nothing was sent because the corpse reclaim delay is
+ * still running; the offer stands, so call again once it has passed.
  */
 export type AcceptResurrectionResult =
   | { readonly ok: true; readonly status: "resurrected"; readonly casterGuid: string }
   | { readonly ok: false; readonly status: "no_offer"; readonly hint: string }
-  | { readonly ok: false; readonly status: "unconfirmed"; readonly casterGuid: string; readonly hint: string };
+  | { readonly ok: false; readonly status: "unconfirmed"; readonly casterGuid: string; readonly hint: string }
+  | { readonly ok: false; readonly status: "reclaim_delay"; readonly casterGuid: string; readonly hint: string };
 
 /**
  * `acceptGroupInvite` with no invitation pending: nothing was sent.
@@ -8992,7 +9001,16 @@ export class WrathClient {
     const timeout = options.timeout ?? 15_000;
     const started = Date.now();
     try {
-      await this.raw("CMSG_RESURRECT_RESPONSE", [{ guid: offer.casterGuid }, { u8: 1 }]);
+      try {
+        await this.raw("CMSG_RESURRECT_RESPONSE", [{ guid: offer.casterGuid }, { u8: 1 }]);
+      } catch (e) {
+        if (!(e instanceof WrathRequestError && e.code === "reclaim_delay")) throw e;
+        const hint =
+          "the corpse reclaim delay is still running (state.self.reclaimDelay.readyAt): nothing was sent and the " +
+          "offer stands; call acceptResurrection again once it has passed";
+        this.noteActionHint("acceptResurrection", "reclaim_delay", hint);
+        return { ok: false, status: "reclaim_delay", casterGuid: offer.casterGuid, hint };
+      }
       if (!released) {
         try {
           await this.waitEvent(() => released, {

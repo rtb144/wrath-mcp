@@ -182,6 +182,18 @@ describe("client: acceptResurrection", () => {
     client.close();
     await stub.stop();
   });
+
+  test("an accept the module refuses for the reclaim delay answers reclaim_delay and keeps the offer", async () => {
+    const refusal = new Response(JSON.stringify({ ok: false, error: "reclaim_delay" }), { status: 409, headers: { "content-type": "application/json" } });
+    const stub = startStub({ onConnect: () => world(), failAction: (a) => (a === "raw" ? refusal : undefined) });
+    const client = await inWorld(stub);
+    stub.push(JSON.stringify(request(500)));
+    await client.events.waitFor((e) => e.seq === 500, { timeout: 2000 });
+    expect(await client.acceptResurrection()).toMatchObject({ ok: false, status: "reclaim_delay", casterGuid: CASTER });
+    expect(client.state.pendingResurrect).toBeDefined();
+    client.close();
+    await stub.stop();
+  });
 });
 
 describe("client: say with a chat type", () => {

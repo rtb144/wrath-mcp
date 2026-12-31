@@ -60,3 +60,5 @@ test.skipIf(compiler === null)("a transport's range is measured to its car's mod
 test.skipIf(compiler === null)("a swim through open water: the core's swim test, the surface hold, the points crossed at the surface, the legs a move takes and the refusal it answers with, a line clear to the last sample in the water", () => buildAndRun("swim"), 60_000);
 
 test.skipIf(compiler === null)("a shut door-type object on open floor is walked round, a door shut across a doorway is not: the way back through the doorway fails the door test, along the body's sides too, and no way runs through another shut door", () => buildAndRun("door"), 60_000);
+
+test.skipIf(compiler === null)("the attack power mods' two int16 halves are summed, and a landing's fall time is rounded up", () => buildAndRun("compat"), 60_000);
