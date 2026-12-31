@@ -49,6 +49,7 @@
 #include "MoveSpline.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
+#include "PlayerMovementMgr.h"
 #include "SharedDefines.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
@@ -7366,7 +7367,7 @@ namespace WrathBench
             if (!s->ws || sWorldSessionMgr->FindSession(s->accountId) != s->ws)
                 continue;
             Player* player = s->ws->GetPlayer();
-            if (!player || !player->IsInWorld() || player->IsBeingTeleported())
+            if (!player || !player->IsInWorld() || player->GetMovementMgr().IsBeingTeleported())
                 continue;
             uint32 zoneId = 0, areaId = 0;
             player->GetZoneAndAreaId(zoneId, areaId);
@@ -7414,7 +7415,7 @@ namespace WrathBench
             if (!s->ws || sWorldSessionMgr->FindSession(s->accountId) != s->ws)
                 continue;
             Player* player = s->ws->GetPlayer();
-            if (!player || !player->IsInWorld() || player->IsBeingTeleported())
+            if (!player || !player->IsInWorld() || player->GetMovementMgr().IsBeingTeleported())
                 continue;
             s->lastPortalCheckMs = nowMs;
             uint32 const mapId = player->GetMapId();
@@ -7769,7 +7770,7 @@ namespace WrathBench
             if (!s->ws || sWorldSessionMgr->FindSession(s->accountId) != s->ws)
                 continue;
             Player* player = s->ws->GetPlayer();
-            if (!player || !player->IsInWorld() || player->IsBeingTeleported())
+            if (!player || !player->IsInWorld() || player->GetMovementMgr().IsBeingTeleported())
             {
                 s->arc.active = false;
                 continue;
@@ -7869,7 +7870,7 @@ namespace WrathBench
             if (!s->ws || sWorldSessionMgr->FindSession(s->accountId) != s->ws)
                 continue;
             Player* player = s->ws->GetPlayer();
-            if (!player || !player->IsInWorld() || player->IsBeingTeleported())
+            if (!player || !player->IsInWorld() || player->GetMovementMgr().IsBeingTeleported())
                 continue;
             bool const flying = player->HasUnitFlag(UNIT_FLAG_TAXI_FLIGHT) || player->IsInFlight();
             bool const landed = s->wasTaxiFlight && !flying;
@@ -8072,12 +8073,12 @@ namespace WrathBench
         // (Hearthstone, graveyard port) is `teleported`: no
         // map change is coming. The 15y desync guard
         // below must not run here: the far-teleport position jump would race it.
-        if (s.pendingTransferMap.load() != 0 || player->IsBeingTeleportedFar())
+        if (s.pendingTransferMap.load() != 0 || player->GetMovementMgr().IsBeingTeleportedFar())
         {
             FinishMove(s, "transferred");
             return;
         }
-        if (player->IsBeingTeleportedNear())
+        if (player->GetMovementMgr().IsBeingTeleportedNear())
         {
             // Same map: no SMSG_NEW_WORLD will follow. The arrival point is
             // what the server's MSG_MOVE_TELEPORT_ACK (tapped) carries.
@@ -8621,7 +8622,7 @@ namespace WrathBench
             if (!s->ws || sWorldSessionMgr->FindSession(s->accountId) != s->ws)
                 continue;
             Player* player = s->ws->GetPlayer();
-            if (!player || !player->IsInWorld() || player->IsBeingTeleported() || !player->GetMap()->IsBattleArena())
+            if (!player || !player->IsInWorld() || player->GetMovementMgr().IsBeingTeleported() || !player->GetMap()->IsBattleArena())
             {
                 s->liftGuid = 0;
                 continue;
@@ -8899,7 +8900,7 @@ namespace WrathBench
             if (!s->ws || sWorldSessionMgr->FindSession(s->accountId) != s->ws)
                 continue;
             Player* player = s->ws->GetPlayer();
-            if (!player || !player->IsBeingTeleported())
+            if (!player || !player->GetMovementMgr().IsBeingTeleported())
             {
                 s->teleportAckQueuedMs = 0;
                 continue;
@@ -8924,7 +8925,7 @@ namespace WrathBench
             NoteFlightState(*s);
 
             char const* opcodeName;
-            if (player->IsBeingTeleportedNear())
+            if (player->GetMovementMgr().IsBeingTeleportedNear())
             {
                 // Mirror of the client's echo of Player::SendTeleportAckPacket.
                 // HandleMoveTeleportAck reads counter and time but uses neither,
@@ -9836,7 +9837,7 @@ namespace WrathBench
                 s->corpseQueried = false;
                 continue;
             }
-            if (s->corpseQueried || player->IsBeingTeleported())
+            if (s->corpseQueried || player->GetMovementMgr().IsBeingTeleported())
                 continue;
             s->corpseQueried = true;
             s->ws->QueuePacket(new WorldPacket(MSG_CORPSE_QUERY, 0));

@@ -14,6 +14,11 @@ one: a climb's verdict is `path_incomplete` where it was `drop` (Changed).
 
 ### Operators must act
 
+- **The module needs a newer AzerothCore to compile.** It follows the move of
+  the teleport checks to `PlayerMovementMgr`, as of
+  [`5d9742b47`](https://github.com/azerothcore/azerothcore-wotlk/commit/5d9742b47dd4abffc125535b28f8c8b4a27cfc52),
+  and no longer builds against `3cafaf4a`. Compile fixes only: the runtime
+  differences of the newer core are not yet handled.
 - **`WrathBench.Enable` ships off.** `mod_wrathbench.conf.dist` now sets
   `WrathBench.Enable = 0`, matching the code's default, so a worldserver that
   only has the module built in opens no control port. A deployment that
