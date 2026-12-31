@@ -2331,10 +2331,11 @@ namespace WrathBench
     // [ONTRANSPORT: packGUID transport, local xyzo, u32 transport time, i8 seat,]
     // [SWIMMING or FLYING: f32 pitch,] fallTime u32[, FALLING: f32 zspeed,
     // f32 sinAngle, f32 cosAngle, f32 xyspeed]; the fall's clock and jump
-    // block only on a packet sent from an arc, `fall`, with FALLING set:
-    // MSG_MOVE_JUMP, CMSG_MOVE_KNOCK_BACK_ACK, TickArcs' heartbeats and the
-    // acks sent while the body is on one; every other packet carries
-    // fallTime 0 and no block). The time is the session's own "client"
+    // block only on a packet sent from an arc, `fall`, with FALLING set (a
+    // landing packet carries the fall's clock alone): MSG_MOVE_JUMP,
+    // CMSG_MOVE_KNOCK_BACK_ACK, TickArcs' heartbeats and the acks sent while
+    // the body is on one; every other packet carries fallTime 0 and no
+    // block). The time is the session's own "client"
     // clock (ClientMSTime), the one CMSG_TIME_SYNC_RESP reports, so the
     // server's time sync translates it to server time on every relay. When
     // the point is on a transport the packet says so the way a client's would:
@@ -2403,8 +2404,6 @@ namespace WrathBench
         }
         else
             moveFlags |= s.moverMoveFlags.load();
-        if (transport)
-            moveFlags |= MOVEMENTFLAG_ONTRANSPORT;
         // The walk's swim and flight state only when the walk drives this unit
         // (an ack for the character while a vehicle is walked reads the
         // character's). A controlled unit's FLYING is the walk's own, as a
@@ -2416,42 +2415,22 @@ namespace WrathBench
             && (s.move.moverGuid ? mover->GetGUID().GetRawValue() == s.move.moverGuid : own);
         if (walkIsThis && s.move.flying && !own)
             moveFlags |= MOVEMENTFLAG_FLYING;
-        bool const flying = (moveFlags & MOVEMENTFLAG_FLYING) != 0;
-        // A body on an arc is falling: FALLING and the jump block, never
-        // with FLYING (ReadMovementInfo strips FALLING beside CAN_FLY). No
-        // FALLING without the block: the layout would then want one.
-        if (fall && !flying)
-            moveFlags |= MOVEMENTFLAG_FALLING;
-        else
-            moveFlags &= ~uint32(MOVEMENTFLAG_FALLING);
-        bool const falling = (moveFlags & MOVEMENTFLAG_FALLING) != 0;
-        // A caller's SWIMMING (an arc landing in water, TickArcs) stands for
-        // the swim the packet starts, pitch and all.
-        bool const swimming = !transport && !flying && !falling
-            && ((moveFlags & MOVEMENTFLAG_SWIMMING) != 0 || (walkIsThis ? s.move.swimming : mover->IsInWater()));
-        if (swimming)
-            moveFlags = (moveFlags | MOVEMENTFLAG_SWIMMING) & ~uint32(MOVEMENTFLAG_WATERWALKING);
-        p << uint32(moveFlags);
-        p << uint16(0);             // flags2
-        p << uint32(ClientMSTime(s));
-        p << float(x) << float(y) << float(z) << float(o);
-        if (transport)
-        {
-            float lx = x, ly = y, lz = z, lo = o;
-            transport->CalculatePassengerOffset(lx, ly, lz, &lo);
-            p << transport->GetPackGUID();
-            p << float(lx) << float(ly) << float(lz) << float(lo);
-            p << uint32(transport->GetPathProgress());
-            p << int8(-1);          // seat: none (not a vehicle)
-        }
+        static_assert(MoveInfo::ONTRANSPORT == MOVEMENTFLAG_ONTRANSPORT && MoveInfo::FALLING == MOVEMENTFLAG_FALLING
+            && MoveInfo::SWIMMING == MOVEMENTFLAG_SWIMMING && MoveInfo::FLYING == MOVEMENTFLAG_FLYING
+            && MoveInfo::WATERWALKING == MOVEMENTFLAG_WATERWALKING);
         // Pitch: level while swimming along the surface or hovering; a flown
         // leg's or a swim line's own slope while the walk drives this unit
         // (MoveState::pitch, 0 on the mesh's walk).
-        if (swimming || flying)
-            p << float(walkIsThis ? s.move.pitch : 0.0f);
-        p << uint32(falling || (fall && fall->landing) ? fall->timeMs : 0);   // fallTime
-        if (falling)
-            p << float(fall->zspeed) << float(fall->sinAngle) << float(fall->cosAngle) << float(fall->xyspeed);
+        MoveInfo::Write(p, moveFlags, walkIsThis ? s.move.swimming : mover->IsInWater(), transport != nullptr,
+            ClientMSTime(s), x, y, z, o, walkIsThis ? s.move.pitch : 0.0f, fall, [&]
+            {
+                float lx = x, ly = y, lz = z, lo = o;
+                transport->CalculatePassengerOffset(lx, ly, lz, &lo);
+                p << transport->GetPackGUID();
+                p << float(lx) << float(ly) << float(lz) << float(lo);
+                p << uint32(transport->GetPathProgress());
+                p << int8(-1);          // seat: none (not a vehicle)
+            });
     }
 
     static void SendMovePacket(BenchSession& s, Unit* mover, uint16 opcode, uint32 moveFlags,

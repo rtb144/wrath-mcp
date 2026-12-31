@@ -6,7 +6,8 @@
  * how much caller text an audit record carries. The checks themselves are
  * `module/test/bounds.cpp`. `module/src/WbLease.h` is the same kind of piece
  * for what a lease decides about its creates (the character it binds, its
- * logins an hour), checked by `module/test/lease.cpp`.
+ * logins an hour), checked by `module/test/lease.cpp`. `module/src/WbMoveInfo.h`
+ * lays out a movement packet, checked by `module/test/moveinfo.cpp`.
  *
  * The module proper builds only inside an AzerothCore tree, so these are the
  * only pieces of it a checkout compiles. Skipped, visibly, where there is no C++
@@ -43,3 +44,5 @@ async function buildAndRun(name: string): Promise<void> {
 test.skipIf(compiler === null)("the module's bounds hold: coordinates, reach, sample counts, audit text", () => buildAndRun("bounds"), 60_000);
 
 test.skipIf(compiler === null)("a lease's rules hold: one character bound, overlapping first creates, logins an hour", () => buildAndRun("lease"), 60_000);
+
+test.skipIf(compiler === null)("landing packets carry the fall's time without FALLING or the jump block", () => buildAndRun("moveinfo"), 60_000);

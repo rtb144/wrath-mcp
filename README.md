@@ -94,7 +94,7 @@ written. wrath-inspector reads a store back (`inspector/README.md`):
 `bun inspector/src/bin.ts --store <dir>` serves its API and page.
 
 Tested against AzerothCore
-[`3cafaf4a588fd1f287678fdb37438fdedd1ed85c`](https://github.com/azerothcore/azerothcore-wotlk/commit/3cafaf4a588fd1f287678fdb37438fdedd1ed85c).
+[`5d9742b47dd4abffc125535b28f8c8b4a27cfc52`](https://github.com/azerothcore/azerothcore-wotlk/commit/5d9742b47dd4abffc125535b28f8c8b4a27cfc52).
 
 ## Building the module into a worldserver
 
