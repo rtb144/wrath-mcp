@@ -49,6 +49,9 @@
 #include "MoveSpline.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
+#include "Chat.h"
+#include "PlayerMovementMgr.h"
+#include "WbCompat.h"
 #include "SharedDefines.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
@@ -1077,8 +1080,8 @@ namespace WrathBench
         "on a leased token, the lease's allowGm)";
 
     // Whether the stock chat handler would take this text as a command:
-    // ChatHandler::ParseCommands's prefix test, exactly (AzerothCore 3cafaf4a,
-    // src/server/game/Chat/Chat.cpp:250-271). A '.' or '!', then neither the
+    // ChatHandler::ParseCommands's prefix test, exactly (AzerothCore 5d9742b47,
+    // src/server/game/Chat/Chat.cpp). A '.' or '!', then neither the
     // same character again nor the command delimiter. What follows is the
     // command lookup, which for an unknown command lets a player's line through
     // as chat; the module refuses at the prefix and runs no lookup.
@@ -1143,15 +1146,15 @@ namespace WrathBench
                 case CHAT_MSG_RAID_WARNING:
                 case CHAT_MSG_BATTLEGROUND:
                 case CHAT_MSG_BATTLEGROUND_LEADER:
-                    msg = in.ReadCString(lang != LANG_ADDON);
+                    msg = in.ReadCString(false);
                     break;
                 case CHAT_MSG_WHISPER:
                     in >> to;
-                    msg = in.ReadCString(lang != LANG_ADDON);
+                    msg = in.ReadCString(false);
                     break;
                 case CHAT_MSG_CHANNEL:
                     in >> channel;
-                    msg = in.ReadCString(lang != LANG_ADDON);
+                    msg = in.ReadCString(false);
                     break;
                 default:
                     // AFK and DND skip the parse (ignoreChecks); every other
@@ -1159,6 +1162,10 @@ namespace WrathBench
                     return false;
             }
             if (msg.length() > 255 || (lang != LANG_ADDON && msg.find("|0") != std::string::npos))
+                return false;
+            // As the handler does: a truncated trailing sequence is cut off
+            // and the rest still runs; other invalid UTF-8 runs nothing.
+            if (lang != LANG_ADDON && !ChatHandler::TrimTrailingIncompleteUtf8(msg))
                 return false;
             if (msg.empty())
                 return false;
@@ -1906,7 +1913,9 @@ namespace WrathBench
             "SELECT expansion, flags, mutetime, locale, recruiter, totaltime FROM account WHERE id = {}", accountId);
         uint8 expansion = 2;
         uint32 flags = 0, recruiter = 0, totaltime = 0;
-        uint8 locale = 0;
+        // account.locale is the locale's name ('enUS'), as the core's own
+        // auth reads it (WorldSocket::HandleAuthSession, GetLocaleByName).
+        LocaleConstant locale = LOCALE_enUS;
         int64 mutetime = 0;
         if (info)
         {
@@ -1914,7 +1923,7 @@ namespace WrathBench
             expansion = f[0].Get<uint8>();
             flags = f[1].Get<uint32>();
             mutetime = f[2].Get<int64>();
-            locale = f[3].Get<uint8>();
+            locale = GetLocaleByName(f[3].Get<std::string>());
             recruiter = f[4].Get<uint32>();
             totaltime = f[5].Get<uint32>();
         }
@@ -1941,7 +1950,7 @@ namespace WrathBench
         std::string name = s->account;
         WorldSession* ws = new WorldSession(accountId, std::move(name), flags, s->socket,
             SEC_PLAYER, expansion, static_cast<time_t>(mutetime),
-            static_cast<LocaleConstant>(locale), recruiter, false, false, totaltime);
+            locale, recruiter, false, false, totaltime);
         ws->ValidateAccountFlags();
         s->ws = ws;
 
@@ -2322,10 +2331,11 @@ namespace WrathBench
     // [ONTRANSPORT: packGUID transport, local xyzo, u32 transport time, i8 seat,]
     // [SWIMMING or FLYING: f32 pitch,] fallTime u32[, FALLING: f32 zspeed,
     // f32 sinAngle, f32 cosAngle, f32 xyspeed]; the fall's clock and jump
-    // block only on a packet sent from an arc, `fall`, with FALLING set:
-    // MSG_MOVE_JUMP, CMSG_MOVE_KNOCK_BACK_ACK, TickArcs' heartbeats and the
-    // acks sent while the body is on one; every other packet carries
-    // fallTime 0 and no block). The time is the session's own "client"
+    // block only on a packet sent from an arc, `fall`, with FALLING set (a
+    // landing packet carries the fall's clock alone): MSG_MOVE_JUMP,
+    // CMSG_MOVE_KNOCK_BACK_ACK, TickArcs' heartbeats and the acks sent while
+    // the body is on one; every other packet carries fallTime 0 and no
+    // block). The time is the session's own "client"
     // clock (ClientMSTime), the one CMSG_TIME_SYNC_RESP reports, so the
     // server's time sync translates it to server time on every relay. When
     // the point is on a transport the packet says so the way a client's would:
@@ -2394,8 +2404,6 @@ namespace WrathBench
         }
         else
             moveFlags |= s.moverMoveFlags.load();
-        if (transport)
-            moveFlags |= MOVEMENTFLAG_ONTRANSPORT;
         // The walk's swim and flight state only when the walk drives this unit
         // (an ack for the character while a vehicle is walked reads the
         // character's). A controlled unit's FLYING is the walk's own, as a
@@ -2407,42 +2415,22 @@ namespace WrathBench
             && (s.move.moverGuid ? mover->GetGUID().GetRawValue() == s.move.moverGuid : own);
         if (walkIsThis && s.move.flying && !own)
             moveFlags |= MOVEMENTFLAG_FLYING;
-        bool const flying = (moveFlags & MOVEMENTFLAG_FLYING) != 0;
-        // A body on an arc is falling: FALLING and the jump block, never
-        // with FLYING (ReadMovementInfo strips FALLING beside CAN_FLY). No
-        // FALLING without the block: the layout would then want one.
-        if (fall && !flying)
-            moveFlags |= MOVEMENTFLAG_FALLING;
-        else
-            moveFlags &= ~uint32(MOVEMENTFLAG_FALLING);
-        bool const falling = (moveFlags & MOVEMENTFLAG_FALLING) != 0;
-        // A caller's SWIMMING (an arc landing in water, TickArcs) stands for
-        // the swim the packet starts, pitch and all.
-        bool const swimming = !transport && !flying && !falling
-            && ((moveFlags & MOVEMENTFLAG_SWIMMING) != 0 || (walkIsThis ? s.move.swimming : mover->IsInWater()));
-        if (swimming)
-            moveFlags = (moveFlags | MOVEMENTFLAG_SWIMMING) & ~uint32(MOVEMENTFLAG_WATERWALKING);
-        p << uint32(moveFlags);
-        p << uint16(0);             // flags2
-        p << uint32(ClientMSTime(s));
-        p << float(x) << float(y) << float(z) << float(o);
-        if (transport)
-        {
-            float lx = x, ly = y, lz = z, lo = o;
-            transport->CalculatePassengerOffset(lx, ly, lz, &lo);
-            p << transport->GetPackGUID();
-            p << float(lx) << float(ly) << float(lz) << float(lo);
-            p << uint32(transport->GetPathProgress());
-            p << int8(-1);          // seat: none (not a vehicle)
-        }
+        static_assert(MoveInfo::ONTRANSPORT == MOVEMENTFLAG_ONTRANSPORT && MoveInfo::FALLING == MOVEMENTFLAG_FALLING
+            && MoveInfo::SWIMMING == MOVEMENTFLAG_SWIMMING && MoveInfo::FLYING == MOVEMENTFLAG_FLYING
+            && MoveInfo::WATERWALKING == MOVEMENTFLAG_WATERWALKING);
         // Pitch: level while swimming along the surface or hovering; a flown
         // leg's or a swim line's own slope while the walk drives this unit
         // (MoveState::pitch, 0 on the mesh's walk).
-        if (swimming || flying)
-            p << float(walkIsThis ? s.move.pitch : 0.0f);
-        p << uint32(falling ? fall->timeMs : 0);   // fallTime
-        if (falling)
-            p << float(fall->zspeed) << float(fall->sinAngle) << float(fall->cosAngle) << float(fall->xyspeed);
+        MoveInfo::Write(p, moveFlags, walkIsThis ? s.move.swimming : mover->IsInWater(), transport != nullptr,
+            ClientMSTime(s), x, y, z, o, walkIsThis ? s.move.pitch : 0.0f, fall, [&]
+            {
+                float lx = x, ly = y, lz = z, lo = o;
+                transport->CalculatePassengerOffset(lx, ly, lz, &lo);
+                p << transport->GetPackGUID();
+                p << float(lx) << float(ly) << float(lz) << float(lo);
+                p << uint32(transport->GetPathProgress());
+                p << int8(-1);          // seat: none (not a vehicle)
+            });
     }
 
     static void SendMovePacket(BenchSession& s, Unit* mover, uint16 opcode, uint32 moveFlags,
@@ -6406,6 +6394,13 @@ namespace WrathBench
                 LockFacts const lock = LockOf(go);
                 if (UseIsLocked(go, lock))
                     return ack->Answer({409, LockedBody(go, lock)});
+                // What the core would drop without an answer (HandleGameObjectUseOpcode).
+                if (!go->CanBeUsedDirectlyBy(player))
+                {
+                    if ((lock.asks || lock.flagged) && !go->HasGameObjectFlag(GO_FLAG_IN_USE))
+                        return ack->Answer({409, LockedBody(go, lock)});
+                    return err(409, "use_refused");
+                }
             }
             p = new WorldPacket(CMSG_GAMEOBJ_USE, 8);
             *p << uint64(guid);
@@ -6868,6 +6863,17 @@ namespace WrathBench
         }
         else
             return err(400, "unsupported_action");
+
+        // The core drops the offer when it is accepted during the corpse
+        // reclaim delay (HandleResurrectResponseOpcode): refused, nothing
+        // sent, so the offer stands. The body is u64 caster, u8 status.
+        if (p->GetOpcode() == CMSG_RESURRECT_RESPONSE && p->size() >= 9 && p->contents()[8] != 0
+            && !player->IsAlive() && player->HasResurrectRequestTimer() && !player->InArena()
+            && player->HasCorpseReclaimDelay())
+        {
+            delete p;
+            return err(409, "reclaim_delay");
+        }
 
         s->ws->QueuePacket(p);
         Audit(*s, "action", auditW.Str());
@@ -7366,7 +7372,7 @@ namespace WrathBench
             if (!s->ws || sWorldSessionMgr->FindSession(s->accountId) != s->ws)
                 continue;
             Player* player = s->ws->GetPlayer();
-            if (!player || !player->IsInWorld() || player->IsBeingTeleported())
+            if (!player || !player->IsInWorld() || player->GetMovementMgr().IsBeingTeleported())
                 continue;
             uint32 zoneId = 0, areaId = 0;
             player->GetZoneAndAreaId(zoneId, areaId);
@@ -7414,7 +7420,7 @@ namespace WrathBench
             if (!s->ws || sWorldSessionMgr->FindSession(s->accountId) != s->ws)
                 continue;
             Player* player = s->ws->GetPlayer();
-            if (!player || !player->IsInWorld() || player->IsBeingTeleported())
+            if (!player || !player->IsInWorld() || player->GetMovementMgr().IsBeingTeleported())
                 continue;
             s->lastPortalCheckMs = nowMs;
             uint32 const mapId = player->GetMapId();
@@ -7769,7 +7775,7 @@ namespace WrathBench
             if (!s->ws || sWorldSessionMgr->FindSession(s->accountId) != s->ws)
                 continue;
             Player* player = s->ws->GetPlayer();
-            if (!player || !player->IsInWorld() || player->IsBeingTeleported())
+            if (!player || !player->IsInWorld() || player->GetMovementMgr().IsBeingTeleported())
             {
                 s->arc.active = false;
                 continue;
@@ -7869,7 +7875,7 @@ namespace WrathBench
             if (!s->ws || sWorldSessionMgr->FindSession(s->accountId) != s->ws)
                 continue;
             Player* player = s->ws->GetPlayer();
-            if (!player || !player->IsInWorld() || player->IsBeingTeleported())
+            if (!player || !player->IsInWorld() || player->GetMovementMgr().IsBeingTeleported())
                 continue;
             bool const flying = player->HasUnitFlag(UNIT_FLAG_TAXI_FLIGHT) || player->IsInFlight();
             bool const landed = s->wasTaxiFlight && !flying;
@@ -7891,8 +7897,12 @@ namespace WrathBench
                 {
                     float const fromZ = z;
                     z = groundZ;
+                    // The fall's duration: the core charges no more height than it allows.
+                    FallInfo land;
+                    land.landing = true;
+                    land.timeMs = LandingFallMs(Movement::computeFallTime(fromZ - z, player->HasFeatherFallAura()));
                     SendMovePacket(*s, player, MSG_MOVE_FALL_LAND, MOVEMENTFLAG_NONE, x, y, z, o,
-                        FindTransportAt(player->GetMap(), x, y, z));
+                        FindTransportAt(player->GetMap(), x, y, z), &land);
                     Audit(*s, "action", Json::Writer().Add("op", "move_pkt").Add("opcode", "MSG_MOVE_FALL_LAND")
                         .Add("cause", "taxi_landing").Raw("pos", PosJson(x, y, z, o)).Str());
                     Json::Writer w;
@@ -8072,12 +8082,12 @@ namespace WrathBench
         // (Hearthstone, graveyard port) is `teleported`: no
         // map change is coming. The 15y desync guard
         // below must not run here: the far-teleport position jump would race it.
-        if (s.pendingTransferMap.load() != 0 || player->IsBeingTeleportedFar())
+        if (s.pendingTransferMap.load() != 0 || player->GetMovementMgr().IsBeingTeleportedFar())
         {
             FinishMove(s, "transferred");
             return;
         }
-        if (player->IsBeingTeleportedNear())
+        if (player->GetMovementMgr().IsBeingTeleportedNear())
         {
             // Same map: no SMSG_NEW_WORLD will follow. The arrival point is
             // what the server's MSG_MOVE_TELEPORT_ACK (tapped) carries.
@@ -8422,8 +8432,11 @@ namespace WrathBench
                 bool const intoWater = pose.swimming && !m.swimming;
                 m.swimming = pose.swimming;
                 char const* landOpcode = intoWater ? "MSG_MOVE_START_SWIM" : "MSG_MOVE_FALL_LAND";
+                FallInfo land;
+                land.landing = true;
+                land.timeMs = LandingFallMs(Movement::computeFallTime(a.z - b.z, mover->HasFeatherFallAura()));
                 SendMovePacket(s, mover, intoWater ? MSG_MOVE_START_SWIM : MSG_MOVE_FALL_LAND, MOVEMENTFLAG_FORWARD,
-                    m.curX, m.curY, m.curZ, m.curO, landT);
+                    m.curX, m.curY, m.curZ, m.curO, landT, &land);
                 m.lastPacketMs = nowMs;
                 Audit(s, "action", Json::Writer().Add("op", "move_pkt").Add("opcode", landOpcode)
                     .Add("moveId", m.moveId).Add("cause", "drop_forced")
@@ -8621,7 +8634,7 @@ namespace WrathBench
             if (!s->ws || sWorldSessionMgr->FindSession(s->accountId) != s->ws)
                 continue;
             Player* player = s->ws->GetPlayer();
-            if (!player || !player->IsInWorld() || player->IsBeingTeleported() || !player->GetMap()->IsBattleArena())
+            if (!player || !player->IsInWorld() || player->GetMovementMgr().IsBeingTeleported() || !player->GetMap()->IsBattleArena())
             {
                 s->liftGuid = 0;
                 continue;
@@ -8899,7 +8912,7 @@ namespace WrathBench
             if (!s->ws || sWorldSessionMgr->FindSession(s->accountId) != s->ws)
                 continue;
             Player* player = s->ws->GetPlayer();
-            if (!player || !player->IsBeingTeleported())
+            if (!player || !player->GetMovementMgr().IsBeingTeleported())
             {
                 s->teleportAckQueuedMs = 0;
                 continue;
@@ -8924,7 +8937,7 @@ namespace WrathBench
             NoteFlightState(*s);
 
             char const* opcodeName;
-            if (player->IsBeingTeleportedNear())
+            if (player->GetMovementMgr().IsBeingTeleportedNear())
             {
                 // Mirror of the client's echo of Player::SendTeleportAckPacket.
                 // HandleMoveTeleportAck reads counter and time but uses neither,
@@ -9836,7 +9849,7 @@ namespace WrathBench
                 s->corpseQueried = false;
                 continue;
             }
-            if (s->corpseQueried || player->IsBeingTeleported())
+            if (s->corpseQueried || player->GetMovementMgr().IsBeingTeleported())
                 continue;
             s->corpseQueried = true;
             s->ws->QueuePacket(new WorldPacket(MSG_CORPSE_QUERY, 0));
@@ -10915,11 +10928,14 @@ namespace WrathBench
                 // character's own, and its pet's): attack power as the core
                 // keeps it, base, signed mods and the float multiplier
                 // (Unit::GetTotalAttackPowerValue: (base + mods) x (1 + mult)).
+                // The mods field is two int16, the positive mods in the low
+                // half and the negative in the high (Unit::SetAttackPowerMods),
+                // served as their sum, the mod the core adds.
                 case UNIT_FIELD_ATTACK_POWER:                   f.Add("attackPower", v); return true;
-                case UNIT_FIELD_ATTACK_POWER_MODS:              f.Add("attackPowerMods", (int32)v); return true;
+                case UNIT_FIELD_ATTACK_POWER_MODS:              f.Add("attackPowerMods", AttackPowerModsOf(v)); return true;
                 case UNIT_FIELD_ATTACK_POWER_MULTIPLIER:        f.Add("attackPowerMultiplier", FloatOf(v)); return true;
                 case UNIT_FIELD_RANGED_ATTACK_POWER:            f.Add("rangedAttackPower", v); return true;
-                case UNIT_FIELD_RANGED_ATTACK_POWER_MODS:       f.Add("rangedAttackPowerMods", (int32)v); return true;
+                case UNIT_FIELD_RANGED_ATTACK_POWER_MODS:       f.Add("rangedAttackPowerMods", AttackPowerModsOf(v)); return true;
                 case UNIT_FIELD_RANGED_ATTACK_POWER_MULTIPLIER: f.Add("rangedAttackPowerMultiplier", FloatOf(v)); return true;
                 case UNIT_DYNAMIC_FLAGS:         f.Add("dynamicFlags", v); return true;
                 case UNIT_NPC_FLAGS:             f.Add("npcFlags", v); return true;
@@ -12444,8 +12460,8 @@ namespace WrathBench
                 case SMSG_ENVIRONMENTAL_DAMAGE_LOG:
                 {
                     name = "SMSG_ENVIRONMENTAL_DAMAGE_LOG";
-                    uint64 victim; uint8 type; uint32 amount, resisted, absorbed;
-                    p >> victim >> type >> amount >> resisted >> absorbed;
+                    uint64 victim; uint8 type; uint32 amount, absorbed, resisted;
+                    p >> victim >> type >> amount >> absorbed >> resisted;
                     w.AddGuid("victimGuid", (uint64_t)victim).Add("type", (uint32)type).Add("amount", amount)
                      .Add("resist", resisted).Add("absorb", absorbed);
                     break;
@@ -13730,8 +13746,9 @@ namespace WrathBench
                 case SMSG_TRADE_STATUS_EXTENDED:
                 {
                     // WorldSession::SendUpdateTrade: u8 whose (1 = the other
-                    // trader's side, 0 = own), u32 trade id, u32 slot count,
-                    // u32 slot count, u32 money, u32 spell cast on the
+                    // trader's side, 0 = own), u32 trade id, u32 update
+                    // sequence, u32 accept sequence (CMSG_ACCEPT_TRADE echoes
+                    // the other side's), u32 money, u32 spell cast on the
                     // enchant slot; 7 x (u8 slot, then either an item — u32
                     // entry, u32 display, u32 count, u32 wrapped, u64 gift
                     // creator, u32 enchant, 3 x u32 gems, u64 creator, u32
@@ -13739,12 +13756,11 @@ namespace WrathBench
                     // max durability, u32 durability — or 18 zero u32s).
                     // Slot 6 is the "will not be traded" enchant slot.
                     name = "SMSG_TRADE_STATUS_EXTENDED";
-                    uint8 whose; uint32 tradeId, slots, slots2, money, spell;
-                    p >> whose >> tradeId >> slots >> slots2 >> money >> spell;
-                    if (slots > 7) throw ByteBufferException();
+                    uint8 whose; uint32 tradeId, updateSeq, acceptSeq, money, spell;
+                    p >> whose >> tradeId >> updateSeq >> acceptSeq >> money >> spell;
                     std::string items = "[";
                     bool firstItem = true;
-                    for (uint32 i = 0; i < slots; ++i)
+                    for (uint32 i = 0; i < TRADE_SLOT_COUNT; ++i)
                     {
                         uint8 slot; uint32 entry, display, count, wrapped; uint64 gift;
                         p >> slot >> entry >> display >> count >> wrapped >> gift;
@@ -13758,7 +13774,7 @@ namespace WrathBench
                         itemEntries.push_back(entry);
                     }
                     items += "]";
-                    w.Add("theirs", whose != 0).Add("money", money).Add("spellId", spell).Raw("items", items);
+                    w.Add("theirs", whose != 0).Add("updateSeq", updateSeq).Add("acceptSeq", acceptSeq).Add("money", money).Add("spellId", spell).Raw("items", items);
                     break;
                 }
                 // ----------------------------------------- innkeeper bind

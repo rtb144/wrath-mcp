@@ -3935,13 +3935,13 @@ export class StateCache {
     const statusText = tradeStatusText(status);
     const proposedToUs = prev !== undefined && !wasOpen && prev.status === 1 ? prev.traderGuid : undefined;
     if (status === 1) {
-      this.tradeState = { status, statusText, open: false, traderGuid, mine: undefined, theirs: undefined, seq, ts };
+      this.tradeState = { status, statusText, acceptSeq: 1, open: false, traderGuid, mine: undefined, theirs: undefined, seq, ts };
       return;
     }
     if (status === 2) {
       const trader = proposedToUs ?? this.tradeProposal ?? prev?.traderGuid;
       this.tradeProposal = undefined;
-      this.tradeState = { status, statusText, open: true, traderGuid: trader, mine: emptyTradeSide(seq), theirs: emptyTradeSide(seq), seq, ts };
+      this.tradeState = { status, statusText, acceptSeq: 1, open: true, traderGuid: trader, mine: emptyTradeSide(seq), theirs: emptyTradeSide(seq), seq, ts };
       return;
     }
     if (wasOpen) {
@@ -3953,7 +3953,7 @@ export class StateCache {
     }
     const trader = this.tradeProposal ?? proposedToUs;
     this.tradeProposal = undefined;
-    this.tradeState = { status, statusText, open: false, traderGuid: trader, mine: undefined, theirs: undefined, seq, ts };
+    this.tradeState = { status, statusText, acceptSeq: 1, open: false, traderGuid: trader, mine: undefined, theirs: undefined, seq, ts };
   }
 
   /**
@@ -5130,10 +5130,10 @@ export class StateCache {
         const d = event.data as TradeStatusExtendedData;
         const prev = this.tradeState ?? {
           status: 2, statusText: tradeStatusText(2), open: true, traderGuid: this.tradeProposal,
-          mine: emptyTradeSide(event.seq), theirs: emptyTradeSide(event.seq), seq: event.seq, ts: event.ts,
+          mine: emptyTradeSide(event.seq), theirs: emptyTradeSide(event.seq), acceptSeq: 1, seq: event.seq, ts: event.ts,
         };
         const side: TradeSide = { money: d.money, items: d.items.map((it) => ({ slot: it.slot, itemId: it.itemId, name: undefined, count: it.count })), seq: event.seq };
-        this.tradeState = { ...prev, open: true, mine: d.theirs ? prev.mine : side, theirs: d.theirs ? side : prev.theirs, seq: event.seq, ts: event.ts };
+        this.tradeState = { ...prev, open: true, mine: d.theirs ? prev.mine : side, theirs: d.theirs ? side : prev.theirs, acceptSeq: d.theirs ? d.acceptSeq ?? prev.acceptSeq : prev.acceptSeq, seq: event.seq, ts: event.ts };
         return;
       }
       case "SMSG_INITIALIZE_FACTIONS": {

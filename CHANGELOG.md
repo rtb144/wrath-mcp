@@ -14,6 +14,24 @@ one: a climb's verdict is `path_incomplete` where it was `drop` (Changed).
 
 ### Operators must act
 
+- **The module needs a newer AzerothCore.** As of
+  [`5d9742b47`](https://github.com/azerothcore/azerothcore-wotlk/commit/5d9742b47dd4abffc125535b28f8c8b4a27cfc52)
+  it no longer builds against `3cafaf4a`. Part 1 follows the move of the
+  teleport checks to `PlayerMovementMgr`. Part 2 handles the runtime
+  differences below. Neither has had a worldserver build or a live run.
+  - `account.locale` is read as the locale's name.
+  - The two int16 halves of the attack power mods are summed.
+  - `interact` answers `409 locked` or `409 use_refused` where the core would
+    drop the use without an answer. Locks are not bypassed.
+  - A forced ledge drop and a taxi-landing snap carry the fall's duration, so
+    the core charges the fall.
+  - The command-chat guard reads text as the new core does, including its
+    trimming of a truncated trailing UTF-8 sequence.
+  - **`CMSG_ACCEPT_TRADE` now takes a `u32`:** `state.trade().acceptSeq`.
+    `SMSG_TRADE_STATUS_EXTENDED` serves `updateSeq` and `acceptSeq`.
+  - A resurrect accept during the corpse reclaim delay is refused
+    `409 reclaim_delay`, so the offer stands.
+  - The environmental damage log reads absorbed before resisted.
 - **`WrathBench.Enable` ships off.** `mod_wrathbench.conf.dist` now sets
   `WrathBench.Enable = 0`, matching the code's default, so a worldserver that
   only has the module built in opens no control port. A deployment that

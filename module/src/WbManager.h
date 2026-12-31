@@ -12,6 +12,7 @@
 #include "WbHttpServer.h"
 #include "WbJson.h"
 #include "WbLease.h"
+#include "WbMoveInfo.h" // FallInfo
 #include "WbRoute.h" // WbVec, the drop guard's verdict
 #include "WbSwim.h" // the crossing's misses (BenchSession)
 #include "WbWalk.h" // where the walk's packets put the body (MoveState)
@@ -43,18 +44,6 @@ class Unit;
 
 namespace WrathBench
 {
-    // The jump block of a falling client's MovementInfo
-    // (WorldSession::ReadMovementInfo: after fallTime, when
-    // MOVEMENTFLAG_FALLING is set: zspeed, sinAngle, cosAngle, xyspeed) and
-    // the fall's own clock (fallTime, ms since it left the ground). zspeed is
-    // the client's convention, negative upward (SMSG_MOVE_KNOCK_BACK sends
-    // -speedZ, Unit::KnockbackFrom).
-    struct FallInfo
-    {
-        uint32 timeMs{0};
-        float zspeed{0}, sinAngle{0}, cosAngle{1}, xyspeed{0};
-    };
-
     // A body in the air on a ballistic arc, as a client's physics fly it
     // (world thread only): where it left from, its velocity then, the jump
     // block its packets carry, and where and when the arc meets the ground

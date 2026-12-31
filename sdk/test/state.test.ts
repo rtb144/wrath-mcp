@@ -3595,9 +3595,10 @@ describe("pets, group, mail, bank, trade", () => {
     expect(cache.trade()).toMatchObject({ status: 1, statusText: "begin trade", open: false, traderGuid: "9" });
     fold(frame(71, "SMSG_TRADE_STATUS", { status: 2 }));
     expect(cache.trade()).toMatchObject({ open: true, traderGuid: "9" });
-    fold(frame(72, "SMSG_TRADE_STATUS_EXTENDED", { theirs: true, money: 500, spellId: 0, items: [{ slot: 0, itemId: ITEM_ENTRY, count: 1, wrapped: false }] }));
-    fold(frame(73, "SMSG_TRADE_STATUS_EXTENDED", { theirs: false, money: 0, spellId: 0, items: [] }));
+    fold(frame(72, "SMSG_TRADE_STATUS_EXTENDED", { theirs: true, updateSeq: 1, acceptSeq: 3, money: 500, spellId: 0, items: [{ slot: 0, itemId: ITEM_ENTRY, count: 1, wrapped: false }] }));
+    fold(frame(73, "SMSG_TRADE_STATUS_EXTENDED", { theirs: false, updateSeq: 2, acceptSeq: 1, money: 0, spellId: 0, items: [] }));
     const t = cache.trade()!;
+    expect(t.acceptSeq).toBe(3); // their offer's version, not our own side's
     expect(t.theirs).toMatchObject({ money: 500 });
     expect(t.theirs!.items[0]!.name).toBeDefined();
     expect(t.mine).toMatchObject({ money: 0, items: [] });

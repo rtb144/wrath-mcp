@@ -406,6 +406,9 @@ export type TradeStatusData = z.infer<typeof tradeStatusDataSchema>;
 /** `SMSG_TRADE_STATUS_EXTENDED`: one side of the trade window (`theirs` says whose); slot 6 is the "will not be traded" slot. */
 export const tradeStatusExtendedDataSchema = z.looseObject({
   theirs: z.boolean(),
+  /** The client's own update count, and the offer version `CMSG_ACCEPT_TRADE` echoes (take it from a `theirs` update). */
+  updateSeq: z.number().optional(),
+  acceptSeq: z.number().optional(),
   money: z.number(),
   spellId: z.number(),
   items: z.array(z.looseObject({ slot: z.number(), itemId: z.number(), count: z.number(), wrapped: z.boolean() })),
